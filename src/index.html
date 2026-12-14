@@ -55,7 +55,7 @@
   .card.on i { display: inline; }
   .card:hover { transform: translateY(-3px) scale(1.06, .92); }
   .card.on { transform: translateY(-4px); border-color: var(--acc); box-shadow: 0 0 0 1.5px var(--acc), 0 8px 34px color-mix(in srgb, var(--accent) 55%, transparent); }
-  .card::after, .size::after, .mode::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  .card::after, .size::after, .mode::after, #sbGo::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     background: linear-gradient(100deg, transparent 25%, rgba(255,255,255,.6) 50%, transparent 75%); transform: translateX(-130%); }
   .sweep::after { animation: sweep .62s ease-out; }
   @keyframes sweep { to { transform: translateX(130%); } }
@@ -90,7 +90,11 @@
   body.playing #hud { opacity: 1; }
   body.playing #title { opacity: 0; visibility: hidden; }
   .tl, .tr { position: absolute; top: clamp(12px, 2.6vh, 26px); display: flex; gap: 10px; pointer-events: auto; }
-  .tl { left: clamp(12px, 2.6vw, 34px); }
+  .tl { left: clamp(12px, 2.6vw, 34px); flex-wrap: wrap; max-width: 62vw; }
+  #talentPill { display: none; gap: 8px; }
+  #talentKey { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 600; letter-spacing: 0; background: var(--accent); color: #1a1c30; }
+  #talentName { font-size: 13px; }
+  #talentState { font-size: 12px; opacity: .82; }
   .tr { right: clamp(12px, 2.6vw, 34px); }
   .pill { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line);
     backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); font-size: 14px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
@@ -133,6 +137,89 @@
   #lose { align-items: center; justify-content: center; background: rgba(8,10,28,.55); opacity: 0; visibility: hidden; pointer-events: none; }
   #lose.show { opacity: 1; visibility: visible; pointer-events: auto; }
   #lose h2 { color: #ffb3c0; }
+
+  /* ---------- 待机（五中 · 惊梦）：左侧场景保持清晰，向右逐渐虚化，右侧为两步选择面板 ---------- */
+  #standby { flex-direction: row; align-items: stretch; justify-content: flex-end; padding: clamp(18px, 4vh, 44px) clamp(18px, 4vw, 56px);
+    pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility .6s; }
+  #standby.show { opacity: 1; visibility: visible; }
+  body.standby #title { opacity: 0; visibility: hidden; }
+  /* 两层模糊叠加，遮罩从左到右逐渐放开：左边清晰，越靠右越虚 */
+  #standby::before, #standby::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+  #standby::before { backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+    -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 64%); mask-image: linear-gradient(90deg, transparent 30%, #000 64%); }
+  #standby::after { backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    background: linear-gradient(90deg, rgba(8,10,28,0) 44%, rgba(8,10,28,.46) 100%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 50%, #000 86%); mask-image: linear-gradient(90deg, transparent 50%, #000 86%); }
+  .sb-panel { position: relative; z-index: 1; align-self: center; width: min(460px, 46vw); max-height: 100%; display: flex; flex-direction: column; gap: 13px;
+    padding: 24px 26px 22px; border-radius: 28px; pointer-events: auto;
+    background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.34); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); box-shadow: 0 30px 90px rgba(0,0,0,.35); }
+  .sb-steps { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 10px; }
+  .sb-step { display: flex; align-items: center; gap: 9px; padding: 6px 15px 6px 7px; border-radius: 999px; font-size: 13px; letter-spacing: .2em; white-space: nowrap;
+    opacity: .5; border: 1px solid transparent; cursor: pointer; transition: opacity .3s, background .3s, border-color .3s; }
+  .sb-step i { font-style: normal; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; letter-spacing: 0; background: rgba(255,255,255,.2); transition: background .3s, color .3s; }
+  .sb-step.on { opacity: 1; background: rgba(255,255,255,.16); border-color: var(--line); cursor: default; }
+  .sb-step.on i, .sb-step.done i { background: var(--accent); color: #1a1c30; font-weight: 600; }
+  .sb-step.done { opacity: .78; }
+  .sb-sep { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(255,255,255,.55), rgba(255,255,255,.16)); }
+  .sb-hint { margin: 0; font-size: 12px; letter-spacing: .16em; opacity: .8; min-height: 1.3em; }
+  .sb-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .sb-page { display: none; flex-direction: column; gap: 10px; }
+  .sb-page.show { display: flex; animation: sbIn .42s cubic-bezier(.2,.8,.2,1) both; }
+  .sb-page.back.show { animation-name: sbInBack; }
+  @keyframes sbIn { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
+  @keyframes sbInBack { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: none; } }
+  .sb-cards { display: flex; flex-direction: column; gap: 10px; }
+  .sb-card { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border-radius: 18px; text-align: left;
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22);
+    transition: background .25s, border-color .25s, transform .35s cubic-bezier(.3,1.5,.5,1), box-shadow .3s; }
+  .sb-card:hover { background: rgba(255,255,255,.16); transform: translateX(-3px); }
+  .sb-card.on { background: color-mix(in srgb, var(--accent) 20%, rgba(255,255,255,.1)); border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent), 0 10px 30px color-mix(in srgb, var(--accent) 32%, transparent); }
+  .sb-ico { flex: none; width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-size: 18px;
+    background: linear-gradient(140deg, rgba(255,255,255,.28), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.3); transition: background .3s, color .3s; }
+  .sb-card.on .sb-ico { background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 85%, #fff), color-mix(in srgb, var(--accent) 45%, transparent)); color: #1a1c30; }
+  .sb-txt { flex: 1; min-width: 0; }
+  .sb-txt b { display: block; font-size: 14.5px; font-weight: 500; letter-spacing: .14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-txt span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; font-size: 11.5px; letter-spacing: .06em; opacity: .72; line-height: 1.45; }
+  .sb-ico { overflow: hidden; padding: 0; }
+  .sb-ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .sb-detail { padding: 11px 14px; border-radius: 16px; background: rgba(8,10,28,.3); border: 1px solid rgba(255,255,255,.16); font-size: 12px; line-height: 1.6; letter-spacing: .06em; min-height: 76px; }
+  .sb-detail b { display: block; font-size: 13.5px; font-weight: 500; letter-spacing: .14em; }
+  .sb-detail i { display: block; font-style: normal; margin-top: 2px; color: color-mix(in srgb, var(--accent) 55%, #fff); }
+  .sb-detail span { display: block; margin-top: 4px; opacity: .86; }
+  .sb-tag { flex: none; font-size: 10.5px; letter-spacing: .12em; padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.14); }
+  .sb-check { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.5); display: grid; place-items: center; font-size: 11px; opacity: .55; transition: background .25s, opacity .25s, color .25s; }
+  .sb-card.on .sb-check { background: var(--accent); border-color: transparent; color: #1a1c30; opacity: 1; }
+  .sb-count { flex: none; display: flex; align-items: center; gap: 6px; }
+  .sb-count button { width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.16); border: 1px solid var(--line); font-size: 15px; line-height: 1; transition: background .2s, transform .2s, opacity .2s; }
+  .sb-count button:hover:not(:disabled) { background: rgba(255,255,255,.34); transform: scale(1.1); }
+  .sb-count button:disabled { opacity: .3; }
+  .sb-count b { min-width: 22px; text-align: center; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .sb-sum { margin: 2px 2px 0; display: flex; justify-content: space-between; font-size: 12px; letter-spacing: .14em; opacity: .82; }
+  .sb-sum b { font-weight: 500; color: color-mix(in srgb, var(--accent) 55%, #fff); }
+  .sb-panel .row { margin-top: 4px; gap: 10px; }
+  .sb-panel .row button { position: relative; overflow: hidden; padding: 12px 26px; border-radius: 999px; font-size: 14px; letter-spacing: .3em; text-indent: .3em;
+    background: rgba(255,255,255,.16); border: 1px solid var(--line); transition: background .25s, transform .25s, opacity .25s; }
+  .sb-panel .row button:hover:not(:disabled) { background: rgba(255,255,255,.3); transform: translateY(-2px); }
+  .sb-panel .row button.primary { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 85%, #fff), color-mix(in srgb, var(--accent) 60%, #ff8fb0)); color: #1a1c30; border-color: transparent; }
+  .sb-panel .row button:disabled { opacity: .36; cursor: not-allowed; }
+  .sb-panel .row button::after, .sb-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(100deg, transparent 25%, rgba(255,255,255,.55) 50%, transparent 75%); transform: translateX(-130%); }
+  #standby[data-step="0"] #sbGo, #standby[data-step="0"] #sbPrev { display: none; }
+  #standby[data-step="1"] #sbNext { display: none; }
+  @media (max-width: 820px) {
+    #standby { flex-direction: column; justify-content: flex-end; }
+    #standby::before { -webkit-mask-image: linear-gradient(180deg, transparent 34%, #000 66%); mask-image: linear-gradient(180deg, transparent 34%, #000 66%); }
+    #standby::after { background: linear-gradient(180deg, rgba(8,10,28,0) 34%, rgba(8,10,28,.46) 100%);
+      -webkit-mask-image: linear-gradient(180deg, transparent 50%, #000 82%); mask-image: linear-gradient(180deg, transparent 50%, #000 82%); }
+    .sb-panel { width: 100%; align-self: stretch; max-height: 64vh; padding: 18px 18px 16px; gap: 10px; }
+    .sb-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .sb-card { padding: 9px 10px; gap: 9px; }
+    .sb-ico { width: 36px; height: 36px; border-radius: 11px; font-size: 15px; }
+    .sb-tag { display: none; }
+    .sb-txt span { font-size: 11px; -webkit-line-clamp: 1; }
+    .sb-detail { min-height: 0; padding: 9px 12px; font-size: 11.5px; }
+  }
 </style>
 </head>
 <body>
@@ -169,9 +256,9 @@
 
 <div id="hud">
   <div class="tl">
-    <div class="pill"><span class="star">✦</span><span id="orbCount">0 / 0</span></div>
     <div class="pill"><span id="timer">00:00</span></div>
     <div class="pill" id="hpPill"><span id="hearts"></span><span id="monInfo"></span></div>
+    <div class="pill" id="talentPill"><b id="talentKey">Q</b><span id="talentName"></span><span id="talentState"></span></div>
   </div>
   <div id="hudTheme"></div>
   <div class="tr">
@@ -184,6 +271,33 @@
   <div id="joy"><div id="knob"></div></div>
 </div>
 <div id="toast"></div>
+
+<div id="standby" class="screen" data-step="0">
+  <aside class="sb-panel">
+    <ol class="sb-steps">
+      <li class="sb-step on" data-step="0"><i>1</i>选择天赋</li>
+      <li class="sb-sep"></li>
+      <li class="sb-step" data-step="1"><i>2</i>选择老师</li>
+    </ol>
+    <p class="sb-hint" id="sbHint"></p>
+    <div class="sb-body">
+      <section class="sb-page show" data-page="0">
+        <div class="sb-cards" id="sbTalents"></div>
+      </section>
+      <section class="sb-page" data-page="1">
+        <div class="sb-cards" id="sbMonsters"></div>
+        <p class="sb-sum" id="sbSum"></p>
+      </section>
+    </div>
+    <div class="sb-detail" id="sbDetail"></div>
+    <div class="row">
+      <button id="sbNext" class="primary">下一步</button>
+      <button id="sbGo" class="primary">开始</button>
+      <button id="sbPrev">上一步</button>
+      <button id="sbBack">返回</button>
+    </div>
+  </aside>
+</div>
 
 <div id="win" class="screen">
   <div class="panel">

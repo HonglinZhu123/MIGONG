@@ -26,6 +26,10 @@ export class Ambience {
     this.urge = 0;
     this.lastT = 0;
     this.padVoices = [];
+    // 预渲染音轨（五中专属 BGM）
+    this.trackEl = null;
+    this.trackSrc = null;
+    this.trackMode = false;
   }
 
   get tension() {
@@ -136,6 +140,55 @@ export class Ambience {
     this.noiseFilter.frequency.setTargetAtTime(a.windFreq ?? 450, t, 1.0);
   }
 
+  /* 预渲染音轨：传入 data URI / URL 后循环播放，并停掉程序化音乐；传 null 关闭。
+   * 受击时 urge 升高会让音轨略微提速（不变调），随后自行回落。 */
+  setTrack(src) {
+    src = src || null;
+    if (src === this.trackSrc) return;
+    this.trackSrc = src;
+    if (!src) {
+      if (this.trackEl) {
+        this.trackEl.pause();
+        this.trackEl.removeAttribute('src');
+        this.trackEl.load();
+      }
+      this.trackMode = false;
+      return;
+    }
+    if (!this.trackEl) {
+      const el = new Audio();
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0.85;
+      this.trackEl = el;
+      // 浏览器若拦截了自动播放，下一次点击 / 按键时补一次
+      const kick = () => {
+        if (this.trackMode && this.on && this.trackEl.paused) this.trackEl.play().catch(() => {});
+      };
+      window.addEventListener('pointerdown', kick, true);
+      window.addEventListener('keydown', kick, true);
+    }
+    this.trackEl.src = src;
+    this.trackMode = true;
+    this._silenceProcedural();
+    if (this.on) this.trackEl.play().catch(() => {});
+  }
+
+  _silenceProcedural() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const g of this.padVoices) {
+      try {
+        if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(t);
+        else g.gain.cancelScheduledValues(t);
+        g.gain.setTargetAtTime(0, t, 0.3);
+      } catch (e) { /* 忽略 */ }
+    }
+    this.padVoices = [];
+    this.noiseGain.gain.setTargetAtTime(0, t, 0.3);
+    this.nextChord = 0;
+  }
+
   setBase(v) {
     this.base = clamp(v, 0, 1);
   }
@@ -147,6 +200,10 @@ export class Ambience {
 
   setOn(on) {
     this.on = on;
+    if (this.trackEl) {
+      if (on && this.trackMode) this.trackEl.play().catch(() => {});
+      else this.trackEl.pause();
+    }
     if (!this.ctx) return;
     this.master.gain.setTargetAtTime(on ? 0.6 : 0, this.ctx.currentTime, 0.4);
   }
@@ -156,12 +213,20 @@ export class Ambience {
   }
 
   tick() {
-    if (!this.ctx || !this.cfg) return;
-    const ctx = this.ctx, t = ctx.currentTime, a = this.cfg;
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
     const dt = Math.max(0, t - this.lastT);
     this.lastT = t;
     this.urge *= Math.exp(-dt / 5.5);
     if (this.urge < 0.005) this.urge = 0;
+    if (this.trackMode) {
+      // 音轨模式：只让音轨随受击略微提速，程序化音乐完全停掉
+      const rate = 1 + clamp(this.urge, 0, 1) * 0.1;
+      if (this.trackEl && Math.abs(this.trackEl.playbackRate - rate) > 0.004) this.trackEl.playbackRate = rate;
+      return;
+    }
+    if (!this.cfg) return;
+    const a = this.cfg;
     const k = this.tension;
 
     if (t >= this.nextChord) {

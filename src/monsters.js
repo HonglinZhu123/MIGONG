@@ -340,7 +340,7 @@ export class Monster {
     this.mv = 0;
     this.alert = 0;
     this.group = new THREE.Group();
-    this.model = (MODELS[def?.kind] || yeti)();
+    this.model = def?.makeModel?.() ?? (MODELS[def?.kind] || yeti)();
     this.group.add(this.model.root);
     this.group.position.copy(this.pos);
   }

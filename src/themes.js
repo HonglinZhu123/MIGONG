@@ -3,6 +3,7 @@ import { G, makeSky, makeClouds, makeCloudSea, makePlanet, makeRainbow, fadeable
 import { BASE, edgeDist, addLights, makeTerrain, makeWater, scatter, instanced, stdMat, glowMat, selfGlowMat } from './env.js';
 import { fbm, noise2, ridged, smoothstep, clamp, mulberry32, tf, paint } from './util.js';
 import * as P from './props.js';
+import { createClassroomEnvironment, createSchoolBuildingShell } from '../classroom-map/classroom.js';
 
 /* ---------- 小工具 ---------- */
 function terrainColor(low, high, rock, rockSlope = 0.6, span = 12) {
@@ -914,5 +915,465 @@ const floating = {
   },
 };
 
-export const THEMES = [otherworld, snow, lake, meadow, city, beach, floating];
+/* =========================================================
+ *  8. 教室 · 五中校园与午后自习
+ * ========================================================= */
+function campusGroundTexture(span, hw, hd) {
+  const S = 2048;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const px = (x) => ((x + span / 2) / span) * S;
+  const pz = (z) => ((z + span / 2) / span) * S;
+  const sc = (v) => (v / span) * S;
+
+  // 草坪基底 + 自然深浅斑驳
+  g.fillStyle = '#6da35f';
+  g.fillRect(0, 0, S, S);
+  const rng = mulberry32(2026);
+  for (let i = 0; i < 240; i++) {
+    const x = rng() * S, y = rng() * S, r = 30 + rng() * 110;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, rng() < 0.5 ? 'rgba(154,196,112,0.18)' : 'rgba(68,112,62,0.16)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  const fillRectW = (x0, z0, w, d, col) => {
+    g.fillStyle = col;
+    g.fillRect(px(x0), pz(z0), sc(w), sc(d));
+  };
+  const strokeRectW = (x0, z0, w, d, col, lw = 2) => {
+    g.strokeStyle = col;
+    g.lineWidth = lw;
+    g.strokeRect(px(x0), pz(z0), sc(w), sc(d));
+  };
+
+  // 校门外柏油马路与斑马线（+Z 侧）
+  const gateZ = hd + 35;
+  fillRectW(-span / 2, gateZ + 1.4, span, 11.5, '#4c5257');
+  fillRectW(-span / 2, gateZ + 0.2, span, 1.4, '#cfc7b6');
+  fillRectW(-span / 2, gateZ + 12.7, span, 1.3, '#cfc7b6');
+  g.strokeStyle = 'rgba(248,238,210,0.65)';
+  g.lineWidth = 3;
+  g.setLineDash([18, 16]);
+  g.beginPath();
+  g.moveTo(0, pz(gateZ + 7.1));
+  g.lineTo(S, pz(gateZ + 7.1));
+  g.stroke();
+  g.setLineDash([]);
+  // 校门口斑马线
+  for (let i = -4; i <= 4; i++) {
+    fillRectW(i * 1.35 - 0.42, gateZ + 2.4, 0.84, 3.6, 'rgba(245,242,232,0.72)');
+  }
+
+  // 校园主广场与环形步道
+  const pad = 8.5;
+  fillRectW(-hw - pad, -hd - pad, (hw + pad) * 2, (hd + pad) * 2, '#d6ccb8');
+  // 前主轴升旗广场大道
+  fillRectW(-13.5, hd + pad - 0.5, 27, gateZ - (hd + pad) + 1.2, '#dcd2be');
+  strokeRectW(-12.2, hd + pad + 1.2, 24.4, gateZ - (hd + pad) - 2.6, 'rgba(155,112,86,0.45)', 3);
+  // 东西北连接步道
+  fillRectW(hw + pad - 0.5, -9, 10, 18, '#d4cab6');
+  fillRectW(-hw - pad - 11, -18, 11.5, 38, '#d4cab6');
+  fillRectW(-14, -hd - pad - 10, 28, 10.5, '#d4cab6');
+
+  // 广场地砖暗纹
+  g.strokeStyle = 'rgba(120,105,86,0.16)';
+  g.lineWidth = 1.2;
+  const tileStep = sc(2.5);
+  for (let u = px(-hw - pad); u <= px(hw + pad); u += tileStep) {
+    g.beginPath(); g.moveTo(u, pz(-hd - pad)); g.lineTo(u, pz(gateZ)); g.stroke();
+  }
+  for (let v = pz(-hd - pad); v <= pz(gateZ); v += tileStep) {
+    g.beginPath(); g.moveTo(px(-hw - pad), v); g.lineTo(px(hw + pad), v); g.stroke();
+  }
+
+  // 东侧（+X）：标准塑胶跑道 + 绿茵足球场
+  const tx = hw + 35, tz = -1;
+  const straight = 24, rOut = 18.2, rIn = 11.6;
+  const drawStadium = (r, fill, stroke, lw = 2) => {
+    g.beginPath();
+    g.arc(px(tx), pz(tz - straight / 2), sc(r), Math.PI, 0, false);
+    g.arc(px(tx), pz(tz + straight / 2), sc(r), 0, Math.PI, false);
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+  };
+  drawStadium(rOut + 1.4, '#cfc7b6', null);
+  drawStadium(rOut, '#c45b47', 'rgba(255,248,240,0.85)', 2.4);
+  for (let lane = 1; lane <= 4; lane++) {
+    drawStadium(rIn + (rOut - rIn) * (lane / 5), null, 'rgba(255,248,240,0.52)', 1.5);
+  }
+  drawStadium(rIn, '#5da359', 'rgba(255,255,255,0.85)', 2.4);
+
+  // 足球场深浅草皮条纹与白线
+  const fw = rIn * 1.52, fd = straight + rIn * 1.05;
+  g.save();
+  g.beginPath();
+  g.rect(px(tx - fw / 2), pz(tz - fd / 2), sc(fw), sc(fd));
+  g.clip();
+  for (let k = 0; k < 10; k++) {
+    fillRectW(tx - fw / 2, tz - fd / 2 + (k * fd) / 10, fw, fd / 10, k % 2 ? '#67ad61' : '#589b54');
+  }
+  g.restore();
+  strokeRectW(tx - fw / 2, tz - fd / 2, fw, fd, 'rgba(255,255,255,0.86)', 2.2);
+  g.strokeStyle = 'rgba(255,255,255,0.86)';
+  g.lineWidth = 2.2;
+  g.beginPath();
+  g.moveTo(px(tx - fw / 2), pz(tz));
+  g.lineTo(px(tx + fw / 2), pz(tz));
+  g.stroke();
+  g.beginPath();
+  g.arc(px(tx), pz(tz), sc(3.4), 0, Math.PI * 2);
+  g.stroke();
+  strokeRectW(tx - fw * 0.28, tz - fd / 2, fw * 0.56, 3.8, 'rgba(255,255,255,0.82)', 2);
+  strokeRectW(tx - fw * 0.28, tz + fd / 2 - 3.8, fw * 0.56, 3.8, 'rgba(255,255,255,0.82)', 2);
+
+  // 西南侧（-X, +Z）：双片室外篮球场
+  const bx = -(hw + 27), bz = 13.5;
+  fillRectW(bx - 16.5, bz - 11.5, 33, 23, '#cfc7b6');
+  for (const dx of [-8, 8]) {
+    const cx = bx + dx;
+    fillRectW(cx - 6.8, bz - 10.2, 13.6, 20.4, '#4e7e73');
+    strokeRectW(cx - 6.2, bz - 9.4, 12.4, 18.8, 'rgba(255,255,255,0.85)', 2);
+    fillRectW(cx - 2.1, bz - 9.4, 4.2, 4.4, '#bd624d');
+    fillRectW(cx - 2.1, bz + 5.0, 4.2, 4.4, '#bd624d');
+    strokeRectW(cx - 2.1, bz - 9.4, 4.2, 4.4, 'rgba(255,255,255,0.85)', 1.8);
+    strokeRectW(cx - 2.1, bz + 5.0, 4.2, 4.4, 'rgba(255,255,255,0.85)', 1.8);
+    g.beginPath();
+    g.moveTo(px(cx - 6.2), pz(bz));
+    g.lineTo(px(cx + 6.2), pz(bz));
+    g.stroke();
+    g.beginPath();
+    g.arc(px(cx), pz(bz), sc(1.7), 0, Math.PI * 2);
+    g.stroke();
+  }
+
+  // 西北侧实验楼与北侧图书楼散水铺装
+  fillRectW(-(hw + 27) - 11, -24, 22, 14, '#cfc7b6');
+  fillRectW(-17, -(hd + 24) - 6.5, 34, 13, '#cfc7b6');
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function buildCampusWingBuilding(group, { x, y, z, w, d, floors = 3, ry = 0, rng }) {
+  const b = new THREE.Group();
+  b.position.set(x, y, z);
+  b.rotation.y = ry;
+  const fh = 3.2, H = floors * fh;
+  const cream = new THREE.MeshStandardMaterial({ color: 0xECE2CE, roughness: 0.9 });
+  const brick = new THREE.MeshStandardMaterial({ color: 0xB3624C, roughness: 0.86 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0xF5EFE2, roughness: 0.78 });
+  const roof = new THREE.MeshStandardMaterial({ color: 0x994F3F, roughness: 0.8 });
+  const winWarm = new THREE.MeshStandardMaterial({ color: 0xffdf9e, roughness: 0.3, emissive: 0xffc66d, emissiveIntensity: 0.95 });
+  const winCool = new THREE.MeshStandardMaterial({ color: 0x7fa6ad, roughness: 0.25, metalness: 0.2, emissive: 0x416066, emissiveIntensity: 0.25 });
+
+  const mk = (geo, mat, px, py, pz, cast = true) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(px, py, pz);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    b.add(m);
+    return m;
+  };
+  mk(new THREE.BoxGeometry(w + 0.3, 1.25, d + 0.3), brick, 0, 0.62, 0);
+  mk(new THREE.BoxGeometry(w, H - 1.15, d), cream, 0, 1.2 + (H - 1.15) / 2, 0);
+  for (let f = 1; f <= floors; f++) {
+    mk(new THREE.BoxGeometry(w + 0.4, 0.2, d + 0.4), trim, 0, f * fh, 0);
+  }
+  mk(new THREE.BoxGeometry(w + 0.9, 0.7, d + 0.9), roof, 0, H + 0.45, 0);
+  mk(new THREE.BoxGeometry(Math.max(2, w - 2.2), 0.55, Math.max(2, d - 2.2)), roof, 0, H + 0.98, 0);
+
+  const cols = Math.max(3, Math.floor((w - 2.4) / 3.6));
+  const step = (w - 3.2) / Math.max(1, cols - 1);
+  for (let i = 0; i < cols; i++) {
+    const wx = -(w - 3.2) / 2 + i * step;
+    for (let f = 0; f < floors; f++) {
+      const wy = f * fh + 1.85;
+      for (const sz of [-1, 1]) {
+        const mat = rng() < 0.42 ? winWarm : winCool;
+        mk(new THREE.BoxGeometry(2.0, 1.4, 0.14), mat, wx, wy, sz * (d / 2 + 0.03), false);
+      }
+    }
+  }
+  group.add(b);
+}
+
+const classroom = {
+  id: 'classroom',
+  name: '五中',
+  sub: '守卫MP3',
+  desc: '在课桌与粉笔灰之间寻找星光',
+  css: 'linear-gradient(160deg,#769c9a 0%,#e6d7b4 55%,#d6a875 100%)',
+  accent: '#ffd28a',
+  glyph: 'M3 5 Q7 3 12 6 V20 Q7 17 3 19 Z M21 5 Q17 3 12 6 V20 Q17 17 21 19 Z M12 6 V20',
+  horizon: [0xf2dfb8, 0x9abcc4],
+  fog: { density: 0.0016 },
+  exposure: 1.02,
+  bloom: { strength: 0.38, radius: 0.65, threshold: 0.9 },
+  grade: { vig: 0.24, sat: 1.05, tint: 0xfff8eb, lift: 0x080604 },
+  hero: 0xffc96a,
+  monster: { kind: 'city', name: '巡查机器人' },
+  audio: { root: 196.0, scale: [0, 2, 4, 7, 9], chords: [[0, 7, 16], [5, 12, 21], [9, 16, 25], [7, 14, 23]], wave: 'triangle', bright: 1600, wind: 0.025, windFreq: 520, pluck: 0.55 },
+  particles: [{ count: 180, color: 0xffe2ae, size: 0.38, fall: 0.025, drift: 0.12, twinkle: 0.5, opacity: 0.36, additive: true }],
+  wall: {
+    body: 0xd8cfb7, rough: 0.88,
+    cap: 0x789488, capH: 0.16, capRough: 0.62,
+    strip: 0xffd68a, stripGlow: 0.55,
+    post: 0x8b6f54, ball: 0xc5a36a, postRough: 0.65,
+    slab: 0x6f6657,
+    floor: 'planks', floorC: { base: '#b88b62' }, floorRough: 0.7,
+  },
+  build(ctx) {
+    const { maze, seed, rng } = ctx;
+    const dir = [-0.72, 0.56, 0.4];
+    ctx.setSky(makeSky({ top: 0x5c8fb2, mid: 0xc8d9d5, bot: 0xf4dfb6, sunDir: dir, sunColor: 0xffe0a8, sunSize: 1.05, glow: 1.15, cloudAmt: 0.42, cloudColor: 0xfff6e8 }));
+    addLights(ctx, { dir, sun: 0xffdfb0, sunI: 2.4, hemiSky: 0xe4eee7, hemiGround: 0x857860, hemi: 1.18, fill: 0.3 });
+
+    const roomW = maze.hw * 2 + 12;
+    const roomD = maze.hh * 2 + 12;
+    const hw = roomW / 2;
+    const hd = roomD / 2;
+    const groundY = BASE - 0.35;
+
+    // 1. 远山环抱地形（校园内部保持平整，外围渐起青山丘陵）
+    const t = makeTerrain({
+      half: 360,
+      seg: 140,
+      height: (x, z) => {
+        const dx = Math.max(0, Math.abs(x) - (hw + 66));
+        const dz = Math.max(0, Math.abs(z) - (hd + 54));
+        const d = Math.hypot(dx, dz);
+        return groundY - 0.04 + smoothstep(2, 55, d) * (fbm(x * 0.018, z * 0.018, 4, 19) * 16 + 2) + smoothstep(55, 190, d) * fbm(x * 0.009, z * 0.009, 3, 29) * 42;
+      },
+      color: (x, z, h, ny) => {
+        const c = new THREE.Color(0x6fa45e).lerp(new THREE.Color(0x9ac06e), fbm(x * 0.05, z * 0.05, 3, 7));
+        c.lerp(new THREE.Color(0xb89e6c), smoothstep(0.75, 0.46, ny) * 0.45);
+        c.lerp(new THREE.Color(0x88a99e), smoothstep(130, 320, Math.hypot(x, z)) * 0.68);
+        return c;
+      },
+    });
+    ctx.add(t.mesh);
+    ctx.heightAt = t.heightAt;
+
+    // 2. 校园平面铺装（广场、林荫道、塑胶跑道足球场、双篮球场、校外街道）
+    const span = Math.max(roomW, roomD) + 156;
+    const campusPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(span, span),
+      new THREE.MeshStandardMaterial({ map: campusGroundTexture(span, hw, hd), roughness: 0.92, metalness: 0.02 })
+    );
+    campusPlane.rotation.x = -Math.PI / 2;
+    campusPlane.position.y = groundY;
+    campusPlane.receiveShadow = true;
+    ctx.add(campusPlane);
+
+    // 3. 立体校园建筑与设施（升旗台、校门围墙、侧翼教学楼、球门看台、篮球架、路灯）
+    const campusProps = new THREE.Group();
+    ctx.add(campusProps);
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.72 });
+    const brickMat = new THREE.MeshStandardMaterial({ color: 0xb3624c, roughness: 0.85 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0xcbd3d6, roughness: 0.3, metalness: 0.75 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x3f4c52, roughness: 0.5, metalness: 0.5 });
+
+    // 升旗台 + 飘扬红旗（+Z 广场中轴）
+    const flagZ = hd + 15;
+    for (let s = 0; s < 2; s++) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(5.6 - s * 1.3, 0.24, 4.2 - s * 1.0), whiteMat);
+      p.position.set(0, groundY + 0.12 + s * 0.24, flagZ);
+      p.castShadow = p.receiveShadow = true;
+      campusProps.add(p);
+    }
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.11, 13.5, 10), metalMat);
+    pole.position.set(0, groundY + 0.48 + 6.75, flagZ);
+    pole.castShadow = true;
+    campusProps.add(pole);
+    const flagGeo = new THREE.PlaneGeometry(2.5, 1.6, 10, 4);
+    const flagBase = flagGeo.attributes.position.array.slice();
+    const flagMesh = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ color: 0xd93b32, roughness: 0.65, side: THREE.DoubleSide }));
+    flagMesh.position.set(1.3, groundY + 12.9, flagZ);
+    flagMesh.castShadow = true;
+    campusProps.add(flagMesh);
+    ctx.upd.push((_, tt) => {
+      const arr = flagGeo.attributes.position.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const u = (flagBase[i] + 1.25) / 2.5;
+        arr[i + 2] = Math.sin(tt * 3.6 - u * 4.5) * 0.22 * u;
+      }
+      flagGeo.attributes.position.needsUpdate = true;
+      flagGeo.computeVertexNormals();
+    });
+
+    // 校门与前排校园围墙（+Z）
+    const gateZ = hd + 35;
+    for (const sx of [-1, 1]) {
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 4.2, 1.5), brickMat);
+      p1.position.set(sx * 6.8, groundY + 2.1, gateZ);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.3, 1.8), whiteMat);
+      cap.position.set(sx * 6.8, groundY + 4.35, gateZ);
+      p1.castShadow = cap.castShadow = true;
+      campusProps.add(p1, cap);
+
+      const wallLen = 38;
+      const wx = sx * (7.6 + wallLen / 2 + 4.2);
+      const low = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 0.85, 0.45), brickMat);
+      low.position.set(wx, groundY + 0.42, gateZ);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 1.05, 0.12), darkMetal);
+      rail.position.set(wx, groundY + 1.38, gateZ);
+      campusProps.add(low, rail);
+    }
+    const gateBeam = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.65, 1.1), whiteMat);
+    gateBeam.position.set(0, groundY + 4.2, gateZ);
+    gateBeam.castShadow = true;
+    campusProps.add(gateBeam);
+
+    // 足球门与操场看台（+X 侧）
+    const tx = hw + 35, tz = -1, fd = 24 + 11.6 * 1.05;
+    for (const sz of [-1, 1]) {
+      const gz = tz + sz * (fd / 2);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 0.12), whiteMat);
+      bar.position.set(tx, groundY + 1.85, gz);
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.85, 8), whiteMat);
+        post.position.set(tx + sx * 2.05, groundY + 0.92, gz);
+        campusProps.add(post);
+      }
+      campusProps.add(bar);
+    }
+    // 操场看台
+    for (let st = 0; st < 4; st++) {
+      const stepM = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45 * (st + 1), 22), whiteMat);
+      stepM.position.set(tx + 21.2 + st * 1.05, groundY + 0.225 * (st + 1), tz);
+      stepM.castShadow = stepM.receiveShadow = true;
+      campusProps.add(stepM);
+    }
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 23.2), brickMat);
+    canopy.position.set(tx + 22.8, groundY + 4.3, tz);
+    canopy.castShadow = true;
+    campusProps.add(canopy);
+
+    // 篮球架（-X, +Z 双球场 4 副球架）
+    const bx = -(hw + 27), bz = 13.5;
+    for (const dx of [-8, 8]) {
+      for (const sz of [-1, 1]) {
+        const hz = bz + sz * 9.5;
+        const poleB = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.05, 8), darkMetal);
+        poleB.position.set(bx + dx, groundY + 1.52, hz);
+        const board = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.0, 0.08), whiteMat);
+        board.position.set(bx + dx, groundY + 2.85, hz - sz * 0.45);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 6, 16), brickMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(bx + dx, groundY + 2.55, hz - sz * 0.72);
+        campusProps.add(poleB, board, rim);
+      }
+    }
+
+    // 侧翼实验楼（西北）与图书行政楼（北侧）
+    buildCampusWingBuilding(campusProps, { x: -(hw + 27), y: groundY, z: -17, w: 19, d: 9.5, floors: 3, ry: Math.PI / 2, rng });
+    buildCampusWingBuilding(campusProps, { x: -2, y: groundY, z: -(hd + 24), w: 30, d: 9.8, floors: 2, ry: 0, rng });
+
+    // 主道校园庭院路灯
+    const lampGlow = glowMat(0xffe0a3, 1.8);
+    for (const sx of [-1, 1]) {
+      for (let z = hd + 10; z <= gateZ - 4; z += 8.5) {
+        const lp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 3.3, 7), darkMetal);
+        lp.position.set(sx * 13.2, groundY + 1.65, z);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), lampGlow);
+        bulb.position.set(sx * 13.2, groundY + 3.4, z);
+        campusProps.add(lp, bulb);
+      }
+    }
+
+    // 4. 校园树木（深绿香樟 + 金秋银杏 + 翠柏）与草丛
+    const camphorGeo = P.roundTreeGeo({ h: 5.8, leaf: 0x4f8c54, leaf2: 0x74ad65, rng: mulberry32(31) });
+    const ginkgoGeo = P.roundTreeGeo({ h: 5.6, leaf: 0xd9a243, leaf2: 0xefc468, rng: mulberry32(47) });
+    const pineGeo = P.pineGeo({ h: 6.8, tint: 0x3b6e52 });
+    const treeMat = fadeable(stdMat({ roughness: 0.92 }), 4.2);
+
+    const camphors = [], ginkgos = [], pines = [];
+    // 主大道两侧银杏与香樟行道树
+    for (const sx of [-1, 1]) {
+      for (let z = hd + 11; z <= gateZ - 3; z += 7.2) {
+        ginkgos.push({ x: sx * 15.2, y: groundY - 0.1, z, ry: rng() * 6, s: 0.92 + rng() * 0.25 });
+      }
+    }
+    // 教学楼四周广场外缘点缀树阵
+    for (let z = -hd - 4; z <= hd + 4; z += 9.5) {
+      camphors.push({ x: hw + 11.2, y: groundY - 0.1, z, ry: rng() * 6, s: 0.9 + rng() * 0.3 });
+      if (Math.abs(z - 13.5) > 13 && Math.abs(z + 17) > 11) {
+        camphors.push({ x: -hw - 11.5, y: groundY - 0.1, z, ry: rng() * 6, s: 0.9 + rng() * 0.3 });
+      }
+    }
+    // 排除建筑、跑道、球场与主大道的外围自然林木
+    const inForbidden = (x, z) => {
+      if (Math.abs(x) < hw + 10.5 && Math.abs(z) < hd + 10.5) return true;   // 主教学楼及内广场
+      if (Math.abs(x) < 17.5 && z > hd + 8 && z < gateZ + 15.5) return true; // 升旗大道
+      if (z > gateZ - 2 && z < gateZ + 15.5) return true;                    // 校外马路
+      if (x > hw + 8 && x < hw + 63 && z > -35.5 && z < 33.5) return true;   // 东侧步道、操场跑道与看台
+      if (x > -(hw + 45) && x < -(hw + 8) && z > -31 && z < 27) return true; // 西侧步道、篮球场与实验楼
+      if (Math.abs(x) < 22 && z > -(hd + 34) && z < -(hd + 8)) return true;  // 北侧连接步道与图书楼
+      return false;
+    };
+    const outerTrees = scatter(ctx, { count: 72, r0: 14, r1: 145, minDist: 6.5, accept: (x, z) => !inForbidden(x, z) });
+    outerTrees.forEach((p, i) => {
+      const item = { x: p.x, y: t.heightAt(p.x, p.z) - 0.12, z: p.z, ry: rng() * 6, s: 0.85 + rng() * 0.75 };
+      if (i % 5 === 0) ginkgos.push(item);
+      else if (i % 4 === 1) pines.push(item);
+      else camphors.push(item);
+    });
+    instanced(ctx, camphorGeo, treeMat, camphors);
+    instanced(ctx, ginkgoGeo, treeMat, ginkgos);
+    instanced(ctx, pineGeo, treeMat, pines);
+
+    // 外围草坪与山坡风吹草丛
+    const gp = scatter(ctx, { count: 2800, r0: 12, r1: 95, accept: (x, z) => !inForbidden(x, z) });
+    const gcols = [0x82bf62, 0x6fae56, 0x9ad070, 0xc8b260];
+    instanced(ctx, P.grassTuftGeo(), windSway(stdMat({ roughness: 1, flatShading: false, side: THREE.DoubleSide }), 0.2),
+      gp.map((p) => ({ x: p.x, y: Math.max(groundY, t.heightAt(p.x, p.z)) - 0.03, z: p.z, ry: rng() * 6, s: 0.75 + rng() * 1.15, color: gcols[Math.floor(rng() * gcols.length)] })), { cast: false });
+
+    // 5. 飞鸟与午后流云
+    const birds = P.makeBirds({ rng, count: 7, cx: 0, cz: 0, r0: hw + 16, r1: hw + 72, y0: 18, y1: 36, color: 0xfff8eb, speed: 0.16 });
+    ctx.add(birds);
+    ctx.upd.push((dt, tt) => birds.userData.update(dt, tt));
+
+    const clouds = makeClouds({ rng, count: 16, r0: 165, r1: 400, y0: 52, y1: 125, s0: 36, s1: 86, color: 0xfff7ea, shade: 0xd9cdb8, opacity: 0.86 });
+    ctx.add(clouds);
+    ctx.upd.push((dt) => clouds.userData.update(dt));
+
+    // 6. 内部剖切教室（游戏中显示） + 封闭三层「五中」教学主楼（待机标题页显示）
+    const room = createClassroomEnvironment({
+      width: roomW,
+      depth: roomD,
+      mazeWidth: maze.hw * 2,
+      mazeDepth: maze.hh * 2,
+      base: BASE,
+      seed: seed + 907,
+    });
+    const mats = new Set();
+    room.group.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of list) if (mat && mat.isMeshStandardMaterial && !mat.transparent) mats.add(mat);
+    });
+    for (const mat of mats) fadeable(mat, 4.2);
+    ctx.setStageInfo?.({ width: roomW, depth: roomD, base: BASE }); // 供待机界面摆放讲台和镜头
+    ctx.addInterior(room.group);
+    ctx.upd.push((dt) => room.update(dt));
+    ctx.group.userData.classroom = room.stats;
+
+    const shell = createSchoolBuildingShell({
+      width: roomW,
+      depth: roomD,
+      base: BASE,
+      seed: seed + 907,
+    });
+    ctx.setStandbyShell(shell.group);
+  },
+};
+
+export const THEMES = [otherworld, snow, lake, meadow, city, beach, floating, classroom];
 export { G, paint };
