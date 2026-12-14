@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { G } from './sky.js';
 import { THEMES } from './themes.js';
 import { BASE } from './env.js';
-import { CELL, generateMaze, buildMazeMeshes, cellX, cellZ, bfs, pathCells, pickOrbs, neighbors } from './maze.js';
+import { CELL, generateMaze, ensureMultiPath, buildMazeMeshes, cellX, cellZ, posToCell, bfs, pathCells, pickOrbs, neighbors } from './maze.js';
 import { Hero } from './player.js';
 import { Monster } from './monsters.js';
 import { makePost, makeParticles } from './fx.js';
@@ -77,26 +77,42 @@ function disposeGroup(g) {
   });
 }
 
-/* 怪兽出生点：离起点足够远、彼此分散 */
-function pickMonsterCells(m, exit, dist, count, rng) {
-  const cand = [];
-  for (let j = 0; j < m.H; j++) {
-    for (let i = 0; i < m.W; i++) {
-      const d = dist[j * m.W + i];
-      if (d < 4 || (i === exit[0] && j === exit[1])) continue;
-      cand.push([i, j, d + rng() * 4]);
+/* 怪兽出生点：离起点保持安全距离，且在迷宫各区域均匀分布 */
+function pickMonsterCells(m, start, exit, dist, count, rng) {
+  const buildCand = (minD) => {
+    const arr = [];
+    for (let j = 0; j < m.H; j++) {
+      for (let i = 0; i < m.W; i++) {
+        const d = dist[j * m.W + i];
+        if (d < minD || (i === exit[0] && j === exit[1])) continue;
+        arr.push({ i, j, jitter: rng() * 0.75 });
+      }
     }
-  }
-  cand.sort((a, b) => b[2] - a[2]);
+    return arr;
+  };
+  let cand = buildCand(4);
+  if (cand.length < count) cand = buildCand(3);
+  if (cand.length < count) cand = buildCand(2);
   const out = [];
-  for (const gap of [4, 3, 2, 1]) {
-    for (const c of cand) {
-      if (out.length >= count) break;
-      if (out.some((p) => p[0] === c[0] && p[1] === c[1])) continue;
-      if (out.every((p) => Math.abs(p[0] - c[0]) + Math.abs(p[1] - c[1]) >= gap)) out.push([c[0], c[1]]);
+  while (out.length < count && cand.length) {
+    let bestIdx = 0, bestScore = -1;
+    for (let k = 0; k < cand.length; k++) {
+      const c = cand[k];
+      let minD = Math.hypot(c.i - start[0], c.j - start[1]) * 0.85;
+      for (const p of out) {
+        const d = Math.hypot(c.i - p[0], c.j - p[1]);
+        if (d < minD) minD = d;
+      }
+      const score = minD + c.jitter;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = k;
+      }
     }
+    const chosen = cand.splice(bestIdx, 1)[0];
+    out.push([chosen.i, chosen.j]);
   }
-  return out.slice(0, count);
+  return out;
 }
 
 function buildWorld() {
@@ -114,7 +130,12 @@ function buildWorld() {
   const S = SIZES[sizeKey];
   const seed = (Math.random() * 1e9) | 0;
   const rng = mulberry32(seed);
-  const m = generateMaze(S.n, S.n, rng, sizeKey === 'easy' ? 0.05 : 0.1);
+  const braid = mode === 'monster' ? (sizeKey === 'easy' ? 0.28 : 0.34) : (sizeKey === 'easy' ? 0.05 : 0.1);
+  const m = generateMaze(S.n, S.n, rng, braid);
+  // 起点固定左下角，出口固定在起点对角（右上角），并确保至少存在多条通路
+  const start = [0, m.H - 1];
+  const exit = [m.W - 1, 0];
+  ensureMultiPath(m, start, exit, rng);
   const group = new THREE.Group();
   scene.add(group);
   world = { group, theme, maze: m, upd: [], sky: null, parts: [], orbs: [], time: 0, collected: 0 };
@@ -139,10 +160,7 @@ function buildWorld() {
   });
 
   // 起点 / 出口 / 星光
-  const start = [0, m.H - 1];
   const dist = bfs(m, start[0], start[1]);
-  let exit = start, far = -1;
-  for (let j = 0; j < m.H; j++) for (let i = 0; i < m.W; i++) if (dist[j * m.W + i] > far) { far = dist[j * m.W + i]; exit = [i, j]; }
   const cells = pickOrbs(m, dist, start, exit, S.orbs, rng);
   world.orbs = cells.map(([i, j]) => {
     const o = makeOrb();
@@ -171,7 +189,7 @@ function buildWorld() {
   world.hp = MAX_HP;
   invuln = 0;
   if (mode === 'monster') {
-    pickMonsterCells(m, exit, dist, monsterCount, rng).forEach((c, i) => {
+    pickMonsterCells(m, start, exit, dist, monsterCount, rng).forEach((c, i) => {
       const mo = new Monster(theme.monster, m, c, seed + 911 + i * 37);
       group.add(mo.group);
       world.monsters.push(mo);
@@ -219,8 +237,8 @@ function collide(p, r) {
 }
 
 function playerCell() {
-  const m = world.maze, p = hero.group.position;
-  return [clamp(Math.floor((p.x + m.W * CELL / 2) / CELL), 0, m.W - 1), clamp(Math.floor((p.z + m.H * CELL / 2) / CELL), 0, m.H - 1)];
+  const p = hero.group.position;
+  return posToCell(world.maze, p.x, p.z);
 }
 
 function reveal() {
@@ -348,6 +366,7 @@ function hurt(mo) {
   if (invuln > 0 || state !== 'play') return;
   world.hp--;
   invuln = 1.8;
+  if (mo.onHitPlayer) mo.onHitPlayer();
   const p = hero.group.position;
   let dx = p.x - mo.pos.x, dz = p.z - mo.pos.z;
   const l = Math.hypot(dx, dz) || 1;
@@ -619,7 +638,6 @@ function buildUI() {
       mw.querySelectorAll('.mode').forEach((b) => b.classList.toggle('on', b === el));
       document.body.classList.toggle('monster', k === 'monster');
       $('monWrap').classList.toggle('hide', k !== 'monster');
-      $('modeTip').textContent = k === 'monster' ? '怪兽在迷宫里巡逻 · 被碰到会掉一颗心 · 你跑得比它们快' : '';
       clickFx(el);
       morphCapsule(prev, el);
       if (state === 'title') switchWorld(buildWorld);
@@ -819,8 +837,15 @@ function frame(now) {
   if (world.monsters.length) {
     const pp = hero.group.position;
     const pc = state === 'play' ? playerCell() : null;
+    const mw = world.maze.W;
     for (const mo of world.monsters) {
-      const d = mo.update(dt, t, pc, pp);
+      const occupied = new Set();
+      for (const other of world.monsters) {
+        if (other === mo) continue;
+        occupied.add(other.cell[1] * mw + other.cell[0]);
+        if (other.nextCell) occupied.add(other.nextCell[1] * mw + other.nextCell[0]);
+      }
+      const d = mo.update(dt, t, pc, pp, collide, occupied);
       if (state === 'play' && d < HIT_R) hurt(mo);
     }
     mapT -= dt;
@@ -860,7 +885,6 @@ setMonsterCount(qs.has('mon') ? parseInt(qs.get('mon'), 10) || 3 : monsterCount)
 document.body.classList.toggle('monster', mode === 'monster');
 document.querySelectorAll('.mode').forEach((b, k) => b.classList.toggle('on', (k === 1) === (mode === 'monster')));
 $('monWrap').classList.toggle('hide', mode !== 'monster');
-$('modeTip').textContent = mode === 'monster' ? '怪兽在迷宫里巡逻 · 被碰到会掉一颗心 · 你跑得比它们快' : '';
 buildWorld();
 if (qs.get('play') === '1') startGame();
 requestAnimationFrame((n) => {

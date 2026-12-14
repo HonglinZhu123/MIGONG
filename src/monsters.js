@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BASE, glowMat } from './env.js';
 import { getBlob } from './sky.js';
-import { CELL, cellX, cellZ, neighbors } from './maze.js';
+import { CELL, cellX, cellZ, neighbors, posToCell, hasLineOfSight, pathCells } from './maze.js';
 import { damp, clamp, mulberry32 } from './util.js';
 
 /* 怪兽：每个主题一种形象。全部用基础几何体拼装，低多边形风格。 */
@@ -328,8 +328,11 @@ export class Monster {
     this.rng = mulberry32(seed);
     this.cell = cell.slice();
     this.prev = null;
-    this.target = null;
-    this.pause = this.rng() * 1.5;
+    this.nextCell = null;
+    this.pause = this.rng() * 1.2;
+    this.stun = 0;
+    this.chaseMem = 0;
+    this.lastSeen = null;
     this.pos = new THREE.Vector3(cellX(maze, cell[0]), BASE, cellZ(maze, cell[1]));
     this.heading = this.rng() * 6.28;
     this.speed = 2.2; // 巡逻速度：明显慢于主角（5.6）
@@ -342,72 +345,150 @@ export class Monster {
     this.group.position.copy(this.pos);
   }
 
-  /* pc: 主角所在格；pp: 主角位置。返回与主角的距离 */
-  update(dt, t, pc, pp) {
+  /* 撞击主角后短暂硬直，给玩家脱困空间 */
+  onHitPlayer() {
+    this.stun = 1.2;
+    this.nextCell = null;
+  }
+
+  _syncCell() {
+    const nc = posToCell(this.maze, this.pos.x, this.pos.z);
+    if (nc[0] !== this.cell[0] || nc[1] !== this.cell[1]) {
+      this.prev = this.cell.slice();
+      this.cell = nc;
+    }
+  }
+
+  _isDeadEndOrMouth(i, j) {
+    const nb = neighbors(this.maze, i, j);
+    if (nb.length <= 1) return true;
+    for (const [ni, nj] of nb) {
+      if (neighbors(this.maze, ni, nj).length <= 1) return true;
+    }
+    return false;
+  }
+
+  /* pc: 主角所在格；pp: 主角位置；collideFn: 墙体碰撞回调；occupied: 其他怪物占用格集合 */
+  update(dt, t, pc, pp, collideFn = null, occupied = null) {
     const m = this.maze;
-    const same = !!pc && pc[0] === this.cell[0] && pc[1] === this.cell[1];
-    let adj = false;
-    if (pc && !same) {
-      for (const n of neighbors(m, this.cell[0], this.cell[1])) {
-        if (n[0] === pc[0] && n[1] === pc[1]) { adj = true; break; }
-      }
-    }
-    const chasing = same || adj;
-    let tx, tz, sp;
-    if (chasing) {
-      this.target = pc.slice();
-      this.pause = 0;
-      sp = this.chase;
-      if (same) {
-        const cx = cellX(m, this.cell[0]), cz = cellZ(m, this.cell[1]);
-        tx = clamp(pp.x, cx - CELL / 2 + 0.9, cx + CELL / 2 - 0.9);
-        tz = clamp(pp.z, cz - CELL / 2 + 0.9, cz + CELL / 2 - 0.9);
-      } else {
-        tx = cellX(m, pc[0]);
-        tz = cellZ(m, pc[1]);
-      }
-    } else {
-      if (!this.target) {
-        if (this.pause > 0) this.pause -= dt;
-        else {
-          const all = neighbors(m, this.cell[0], this.cell[1]);
-          const opts = this.prev ? all.filter((n) => n[0] !== this.prev[0] || n[1] !== this.prev[1]) : all;
-          const list = opts.length ? opts : all;
-          if (list.length) this.target = list[Math.floor(this.rng() * list.length)];
-        }
-      }
-      if (this.target) {
-        tx = cellX(m, this.target[0]);
-        tz = cellZ(m, this.target[1]);
-        sp = this.speed;
-      }
-    }
+    this._syncCell();
 
     let moving = 0;
-    if (tx !== undefined) {
-      const dx = tx - this.pos.x, dz = tz - this.pos.z;
-      const d = Math.hypot(dx, dz);
-      const step = sp * dt;
-      if (d <= step) {
-        this.pos.x = tx;
-        this.pos.z = tz;
-        if (!same && this.target) {
-          if (!chasing) {
-            this.prev = this.cell;
-            this.cell = this.target.slice();
-            if (this.rng() < 0.35) this.pause = 0.5 + this.rng() * 1.3; // 偶尔停下来张望
-          } else {
-            this.cell = this.target.slice();
-          }
-          this.target = null;
-        }
+    let chasing = false;
+
+    if (this.stun > 0) {
+      this.stun = Math.max(0, this.stun - dt);
+    } else {
+      const same = !!pc && pc[0] === this.cell[0] && pc[1] === this.cell[1];
+      const sees = !!pc && (same || hasLineOfSight(m, this.cell, pc, 5));
+      if (sees) {
+        this.chaseMem = 3.5;
+        this.lastSeen = pc.slice();
+        this.pause = 0;
+      } else if (pc && this.chaseMem > 0) {
+        this.chaseMem = Math.max(0, this.chaseMem - dt);
+        if (this.chaseMem === 0) this.lastSeen = null;
       } else {
-        this.pos.x += (dx / d) * step;
-        this.pos.z += (dz / d) * step;
-        moving = 1;
-        let dh = Math.atan2(dx, dz) - this.heading;
-        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-        this.heading += dh * Math.min(1, dt * 8);
+        this.chaseMem = 0;
+        this.lastSeen = null;
+      }
+      chasing = !!pc && this.chaseMem > 0 && !!this.lastSeen;
+
+      let tx, tz, sp, aligning = false;
+      if (chasing && same) {
+        // 同格直接追人，依靠墙体碰撞避免穿墙且通道口无空气墙
+        this.nextCell = null;
+        tx = pp.x;
+        tz = pp.z;
+        sp = this.chase;
+      } else {
+        if (chasing) {
+          if (this.cell[0] === this.lastSeen[0] && this.cell[1] === this.lastSeen[1]) {
+            this.chaseMem = 0;
+            this.lastSeen = null;
+            this.nextCell = null;
+            chasing = false;
+          } else {
+            const path = pathCells(m, this.cell, this.lastSeen);
+            this.nextCell = path.length ? path[0] : null;
+          }
+        }
+
+        if (!chasing) {
+          // 校验既有目标是否为当前格或其连通邻格，防止脱战残留导致穿墙
+          if (this.nextCell) {
+            const isSelf = this.nextCell[0] === this.cell[0] && this.nextCell[1] === this.cell[1];
+            const isNb = !isSelf && neighbors(m, this.cell[0], this.cell[1]).some(
+              (n) => n[0] === this.nextCell[0] && n[1] === this.nextCell[1]
+            );
+            if (!isSelf && !isNb) this.nextCell = null;
+          }
+          if (!this.nextCell) {
+            if (this.pause > 0) {
+              this.pause -= dt;
+            } else {
+              const all = neighbors(m, this.cell[0], this.cell[1]);
+              const noBack = this.prev ? all.filter((n) => n[0] !== this.prev[0] || n[1] !== this.prev[1]) : all;
+              const baseList = noBack.length ? noBack : all;
+              const freeList = occupied ? baseList.filter((n) => !occupied.has(n[1] * m.W + n[0])) : baseList;
+              const list = freeList.length ? freeList : baseList;
+              if (list.length) this.nextCell = list[Math.floor(this.rng() * list.length)];
+            }
+          }
+        }
+
+        if (this.nextCell) {
+          sp = chasing ? this.chase : this.speed;
+          const cx = cellX(m, this.cell[0]), cz = cellZ(m, this.cell[1]);
+          const nx = cellX(m, this.nextCell[0]), nz = cellZ(m, this.nextCell[1]);
+          const isSelf = this.nextCell[0] === this.cell[0] && this.nextCell[1] === this.cell[1];
+          if (isSelf) {
+            tx = cx;
+            tz = cz;
+          } else if (this.nextCell[0] !== this.cell[0] && Math.abs(this.pos.z - cz) > 0.28) {
+            // 先归中到走廊中线再拐弯，彻底避免斜向切角穿墙
+            tx = cx;
+            tz = cz;
+            aligning = true;
+          } else if (this.nextCell[1] !== this.cell[1] && Math.abs(this.pos.x - cx) > 0.28) {
+            tx = cx;
+            tz = cz;
+            aligning = true;
+          } else {
+            tx = nx;
+            tz = nz;
+          }
+        }
+      }
+
+      if (tx !== undefined) {
+        const dx = tx - this.pos.x, dz = tz - this.pos.z;
+        const d = Math.hypot(dx, dz);
+        const step = sp * dt;
+        if (d > 1e-4) {
+          let dh = Math.atan2(dx, dz) - this.heading;
+          dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+          this.heading += dh * Math.min(1, dt * 8);
+        }
+        if (d <= step) {
+          this.pos.x = tx;
+          this.pos.z = tz;
+          if (collideFn) collideFn(this.pos, 0.52);
+          this._syncCell();
+          if (!same && this.nextCell && !aligning) {
+            this.nextCell = null;
+            if (!chasing && !this._isDeadEndOrMouth(this.cell[0], this.cell[1]) && this.rng() < 0.3) {
+              this.pause = 0.5 + this.rng() * 1.2; // 仅在非死胡同口处偶尔停下张望
+            }
+          }
+          moving = d > 1e-3 ? 1 : 0;
+        } else {
+          this.pos.x += (dx / d) * step;
+          this.pos.z += (dz / d) * step;
+          if (collideFn) collideFn(this.pos, 0.52);
+          this._syncCell();
+          moving = 1;
+        }
       }
     }
 

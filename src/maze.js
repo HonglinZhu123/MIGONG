@@ -30,7 +30,7 @@ export function generateMaze(W, H, rng, braid = 0.08) {
     if (d === 0) hW[cy][cx] = 0;
     if (d === 1) vW[cy][cx + 1] = 0;
     if (d === 2) hW[cy + 1][cx] = 0;
-    if (d === 3) vW[cy][nx] = 0;
+    if (d === 3) vW[cy][cx] = 0;
     seen[ny][nx] = 1;
     stack.push([nx, ny]);
   }
@@ -59,6 +59,95 @@ export function generateMaze(W, H, rng, braid = 0.08) {
 
 export const cellX = (m, i) => (i - m.W / 2 + 0.5) * CELL;
 export const cellZ = (m, j) => (j - m.H / 2 + 0.5) * CELL;
+
+export function posToCell(m, x, z) {
+  return [
+    clamp(Math.floor((x + (m.W * CELL) / 2) / CELL), 0, m.W - 1),
+    clamp(Math.floor((z + (m.H * CELL) / 2) / CELL), 0, m.H - 1),
+  ];
+}
+
+export function hasLineOfSight(m, a, b, maxDist = 5) {
+  const [ai, aj] = a, [bi, bj] = b;
+  if (ai === bi && aj === bj) return true;
+  if (aj === bj) {
+    const d = Math.abs(bi - ai);
+    if (d > maxDist) return false;
+    const lo = Math.min(ai, bi), hi = Math.max(ai, bi);
+    for (let i = lo; i < hi; i++) if (m.vW[aj][i + 1]) return false;
+    return true;
+  }
+  if (ai === bi) {
+    const d = Math.abs(bj - aj);
+    if (d > maxDist) return false;
+    const lo = Math.min(aj, bj), hi = Math.max(aj, bj);
+    for (let j = lo; j < hi; j++) if (m.hW[j + 1][ai]) return false;
+    return true;
+  }
+  return false;
+}
+
+/* 确保起点到出口至少存在不止一条通路（打通形成替代回路的墙） */
+export function ensureMultiPath(m, start, exit, rng) {
+  const isBlockedEdge = (a, b, ba, bb) =>
+    (a[0] === ba[0] && a[1] === ba[1] && b[0] === bb[0] && b[1] === bb[1]) ||
+    (a[0] === bb[0] && a[1] === bb[1] && b[0] === ba[0] && b[1] === ba[1]);
+
+  for (const frac of [0.33, 0.67, 0.5]) {
+    const p = pathCells(m, start, exit);
+    if (p.length < 2) break;
+    const full = [start, ...p];
+    const idx = clamp(Math.floor((full.length - 1) * frac), 0, full.length - 2);
+    const ba = full[idx], bb = full[idx + 1];
+
+    // 暂时封住这条边，检查起点能否经由另一条路抵达出口
+    const comp = new Uint8Array(m.W * m.H);
+    const q = [start];
+    comp[start[1] * m.W + start[0]] = 1;
+    let reached = false;
+    for (let k = 0; k < q.length; k++) {
+      const cur = q[k];
+      if (cur[0] === exit[0] && cur[1] === exit[1]) { reached = true; break; }
+      for (const n of neighbors(m, cur[0], cur[1])) {
+        if (isBlockedEdge(cur, n, ba, bb)) continue;
+        const id = n[1] * m.W + n[0];
+        if (comp[id]) continue;
+        comp[id] = 1;
+        q.push(n);
+      }
+    }
+    if (reached) continue;
+
+    // 找出所有连接两侧连通分量的封闭墙（排除被封的边本身）
+    const walls = [];
+    for (let j = 0; j < m.H; j++) {
+      for (let i = 0; i < m.W; i++) {
+        const c1 = comp[j * m.W + i];
+        if (i < m.W - 1 && m.vW[j][i + 1]) {
+          const c2 = comp[j * m.W + (i + 1)];
+          if (c1 !== c2 && !isBlockedEdge([i, j], [i + 1, j], ba, bb)) {
+            const far = Math.abs(i - ba[0]) + Math.abs(j - ba[1]);
+            walls.push({ type: 'v', i: i + 1, j, far });
+          }
+        }
+        if (j < m.H - 1 && m.hW[j + 1][i]) {
+          const c2 = comp[(j + 1) * m.W + i];
+          if (c1 !== c2 && !isBlockedEdge([i, j], [i, j + 1], ba, bb)) {
+            const far = Math.abs(i - ba[0]) + Math.abs(j - ba[1]);
+            walls.push({ type: 'h', i, j: j + 1, far });
+          }
+        }
+      }
+    }
+    if (!walls.length) continue;
+    // 优先选离原瓶颈较远的墙，形成更宽敞的替代路线
+    walls.sort((a, b) => b.far - a.far);
+    const top = walls.slice(0, Math.max(1, Math.min(4, Math.ceil(walls.length * 0.35))));
+    const w = top[Math.floor(rng() * top.length)];
+    if (w.type === 'v') m.vW[w.j][w.i] = 0;
+    else m.hW[w.j][w.i] = 0;
+  }
+}
 
 export function neighbors(m, i, j) {
   const out = [];
@@ -119,20 +208,33 @@ export function pickOrbs(m, dist, start, exit, count, rng) {
       if ((i === start[0] && j === start[1]) || (i === exit[0] && j === exit[1])) continue;
       const d = dist[j * m.W + i];
       if (d < 2) continue;
-      const open = neighbors(m, i, j).length;
-      cand.push({ i, j, score: (open === 1 ? 100 : 0) + d + rng() * 6 });
+      cand.push({ i, j, jitter: rng() * 0.65 });
     }
   }
-  cand.sort((a, b) => b.score - a.score);
+  // 最远点采样（以起点与出口为初始参考），让星光均匀分布在迷宫各个区域
   const picked = [];
-  for (const c of cand) {
-    if (picked.length >= count) break;
-    const far = picked.every((p) => Math.abs(p[0] - c.i) + Math.abs(p[1] - c.j) >= 3);
-    if (far) picked.push([c.i, c.j]);
-  }
-  for (const c of cand) {
-    if (picked.length >= count) break;
-    if (!picked.some((p) => p[0] === c.i && p[1] === c.j)) picked.push([c.i, c.j]);
+  const anchors = [start, exit];
+  while (picked.length < count && cand.length) {
+    let bestIdx = 0, bestScore = -1;
+    for (let k = 0; k < cand.length; k++) {
+      const c = cand[k];
+      let minD = 1e9;
+      for (const p of picked) {
+        const d = Math.hypot(c.i - p[0], c.j - p[1]);
+        if (d < minD) minD = d;
+      }
+      for (const a of anchors) {
+        const d = Math.hypot(c.i - a[0], c.j - a[1]) * 0.9;
+        if (d < minD) minD = d;
+      }
+      const score = minD + c.jitter;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = k;
+      }
+    }
+    const chosen = cand.splice(bestIdx, 1)[0];
+    picked.push([chosen.i, chosen.j]);
   }
   return picked;
 }
