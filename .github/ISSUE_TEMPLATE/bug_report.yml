@@ -1,0 +1,42 @@
+name: 游戏问题反馈
+description: 反馈逐光迷境的画面、操作、关卡或启动问题
+title: "[问题] "
+body:
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 使用的版本
+      options:
+        - 网页版
+        - Windows 安装版
+        - Windows 便携版
+        - 从源码运行
+        - 其他或不确定
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 请填写操作系统、浏览器或游戏版本，知道显卡型号也可以补充。
+      placeholder: Windows 11，Edge，网页版
+  - type: input
+    id: level
+    attributes:
+      label: 场景与玩法
+      description: 如果还没进入游戏，可以留空。
+      placeholder: 草原，微光，惊梦，3 只怪兽
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样触发这个问题？
+      description: 请按顺序写下操作，并说明重新开局后能否再次遇到。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际发生了什么？你原本期待什么？
+      description: 可以附上截图或报错信息。提交前请遮挡个人信息。
+    validations:
+      required: true
