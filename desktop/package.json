@@ -1,0 +1,56 @@
+{
+  "name": "lumen-maze",
+  "productName": "逐光迷境",
+  "version": "1.0.0",
+  "description": "逐光迷境 · Lumen Maze —— 一个唯美的 3D 迷宫收集游戏",
+  "main": "main.js",
+  "author": "林",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "sync": "node sync.mjs",
+    "prestart": "node sync.mjs",
+    "start": "electron .",
+    "predist": "node sync.mjs",
+    "dist": "electron-builder --win --x64",
+    "icon": "node make-icon.mjs"
+  },
+  "build": {
+    "appId": "com.lin.lumenmaze",
+    "productName": "逐光迷境",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "app/**/*",
+      "build/icon.ico"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "逐光迷境",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "逐光迷境-便携版-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "png-to-ico": "^3.0.1"
+  }
+}
